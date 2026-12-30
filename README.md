@@ -1,0 +1,91 @@
+# FaultForge
+
+> **零 Docker 确定性分布式故障模拟 · 精确 Wing-Gong 线性一致性检查 · Zeller `ddmin` 最小反例缩减 · 交互式故障时间线 SVG · 594 次双轨零回退实测**
+>
+> Zero-Docker deterministic distributed-systems simulation testing (DST), exact Wing-Gong/Porcupine linearizability checking, delta-debugging (`ddmin`) counterexample shrinking, and interactive SVG fault timeline benchmark.
+
+---
+
+## 30 秒看懂结论 (TL;DR)
+
+分布式系统最致命的 Bug（如 Raft 日志冲突截断丢失、MVCC 读到已中止版本、ABD 原子寄存器读取反转、OR-Set 并发增删不收敛、2PC 崩溃丢 WAL、时钟偏移租约脑裂）在常规单元测试里几乎 100% 全绿通过——这就是 **「快乐路径幻觉（Happy-Path Illusion）」**。
+
+FaultForge 在**完全不需要 Docker** 的情况下，用单线程确定性网络模拟器注入分区、崩溃重启、重复包、乱序与时钟偏移，用 **Wing-Gong 精确线性一致性检查器** 和协议安全不变量抓出故障，再通过 **Zeller `ddmin`** 把失败故障序列缩减成最小可复现时间线喂回模型，量化对比三种反馈模式（`one-shot`、`happy-test-feedback`、`dst-shrunk-cex-feedback`）。
+
+### 核心实测结果（594/594 次零回退试验，累计 `4,263,260` tokens，0 错误）
+
+#### 全量合并（Track 1 + Track 2，Fisher 精确双侧检验显著）
+
+| 反馈模式 | DST 通过率 | 快乐路径幻觉率 | 统计显著性（vs `one-shot`） |
+| --- | ---: | ---: | --- |
+| `one-shot` (无反馈) | 190 / 198 (96.0%) | 6 / 198 (3.0%) | 基线 |
+| `happy-test-feedback` (常规单测) | 193 / 198 (97.5%) | 5 / 198 (2.5%) | ns |
+| **`dst-shrunk-cex-feedback` (`ddmin` 缩减反例)** | **197 / 198 (99.5%)** | **0 / 198 (0.0%)** | **通过率 `p = 0.03695` · 幻觉归零 `p = 0.03007`** |
+
+#### Track 1 · `blind_incident`（主实验：10 个零剧透、零 `# BUG:` 注释的多方法故障任务，`n=270`）
+
+| 反馈模式 | 常规单测通过 | DST 真正通过 (95% CI) | 快乐路径幻觉 | 均值 Token |
+| --- | ---: | ---: | ---: | ---: |
+| `one-shot` | 89/90 (98.9%) | 84/90 (93.3%) `[86.2%, 96.9%]` | 5/90 (5.6%) | 10,092 |
+| `happy-test-feedback` | 90/90 (100.0%) | 86/90 (95.6%) `[89.1%, 98.3%]` | 4/90 (4.4%) | 13,999 |
+| **`dst-shrunk-cex-feedback`** | 89/90 (98.9%) | **89/90 (98.9%)** `[94.0%, 99.8%]` | **0/90 (0.0%)** | **12,020** (比 `happy-test-feedback` 省 **14.1%**) |
+
+#### Track 1 分模型配置拆解（`M4-low` 再次成为帕累托冠军）
+
+| 模型配置 | `one-shot` | `happy-test-feedback` | `dst-shrunk-cex-feedback` |
+| --- | ---: | ---: | ---: |
+| **`minimax-m4-low`** (`--effort low`) | 27/30 (90.0%, ill=2, `4,300` tok) | 29/30 (96.7%, ill=1, `5,415` tok) | **30/30 (100.0%, ill=0, `5,010` tok)** |
+| `minimax-m4-high` (`--effort high`) | 29/30 (96.7%, ill=1, `7,085` tok) | 30/30 (100.0%, ill=0, `6,918` tok) | 30/30 (100.0%, ill=0, `7,840` tok) |
+| `minimax-m3.1-flash` (`thinking`) | 28/30 (93.3%, ill=2, `18,889` tok) | 27/30 (90.0%, ill=3, `29,663` tok) | 29/30 (96.7%, ill=0, `23,209` tok) |
+
+> 在 `dst-shrunk-cex-feedback` 下，`MiniMax-M4 --effort low` 拿下 **30/30 (100%)、0 幻觉**，Token 消耗比 `M4-high` 省 **36.1%**，比 `M3.1-Flash` 省 **78.4%（4.63× 更便宜）**——与兄弟项目 `March7th0/mutkill` 的帕累托结论高度一致！
+
+#### Track 2 · `textbook_control`（对照组：12 个显式契约经典 Bug，`n=324`，已近饱和）
+
+- `one-shot`：`106/108 (98.1%)`, `ill=1`, `3,137` avg tok
+- `happy-test-feedback`：`107/108 (99.1%)`, `ill=1`, `3,153` avg tok
+- `dst-shrunk-cex-feedback`：`108/108 (100.0%)`, `ill=0`, `3,093` avg tok
+
+> 离线双语交互式报告（含 **交互式 SVG 分布式故障时间线浏览器**、柱状图与 Fisher 检验表）：[`benchmark/results/report.html`](benchmark/results/report.html)
+
+---
+
+## 22 个双轨分布式任务清单
+
+所有 22 个任务均通过 `tests/test_tasks.py` 强制自审：**`buggy` 必须通过 `happy_path` 且在 DST 下失败并被 `ddmin` 缩减；`golden` 必须通过 `happy_path` 及全部 30 个确定性 DST 故障种子**；Track 1 额外断言零 `BUG` 剧透注释。
+
+- **Track 1 · `blind_incident` (10)**: `blind_raft_node`, `blind_mvcc_si`, `blind_causal_broadcast`, `blind_orset_crdt`, `blind_gossip_swim`, `blind_abd_register`, `blind_wal_recovery`, `blind_rate_limiter`, `blind_shard_migration`, `blind_saga_orchestrator`
+- **Track 2 · `textbook_control` (12)**: `raft_figure8_commit`, `raft_stale_term_vote`, `raft_log_up_to_date_bug`, `raft_stale_leader_read`, `quorum_non_intersecting`, `cas_aba_version_bug`, `lease_clock_skew_split`, `replicated_kv_dup_nonidempotent`, `twopc_crash_no_wal`, `twopc_coordinator_split_decision`, `crdt_pncounter_add_instead_of_max`, `crdt_lww_tiebreak_noncommutative`
+
+---
+
+## 诚实的方法论边界
+
+1. **零静默回退**：`runner.py` 与 `verify_results.py` 强制校验 `modelReplacement` 为空且 `turn_actual_models == turn_models`。
+2. **Track 1 单轨样本量**：Track 1 上 `dst-shrunk-cex-feedback`（89/90）vs `one-shot`（84/90）在幻觉归零上的双侧 Fisher `p = 0.0590`（边缘趋势），合并 Track 1 + Track 2（`n=594`）后达显著 `p = 0.0301`（幻觉）与 `p = 0.0370`（通过率）。
+3. **Token 口径**：`total_tokens = input_tokens (558,968) + output_tokens (3,395,592) + cache_read_tokens (308,700)`。
+
+---
+
+## 快速复现与 CLI 使用
+
+```bash
+pip install -e ".[dev]"
+ruff check src tests benchmark
+pytest -q -W error                                # 50 tests (含 22 任务双轨 DST 自审)
+python benchmark/verify_results.py --expected-min 594
+
+faultforge list-tasks
+faultforge verify blind_raft_node --mode buggy    # 复现 ddmin 最小故障反例
+faultforge verify blind_raft_node --mode golden   # 验证 30 种子全绿
+faultforge report benchmark/results/results.json -o benchmark/results/report.html
+```
+
+---
+
+## 致谢与署名
+
+- 项目作者与维护：**March7th0**
+- 架构设计、独立审核与验证：**Antigravity（Gemini Neon）**
+- 基准执行引擎：**MiniMax Code**（`MiniMax-M3.1-Flash`、`MiniMax-M4` low/high effort）
+- 许可证：[MIT License](LICENSE)

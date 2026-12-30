@@ -1,0 +1,42 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "faultforge"
+version = "0.1.0"
+description = "Zero-Docker deterministic distributed-systems simulation testing (DST), exact Wing-Gong/Porcupine linearizability checker, ddmin counterexample shrinker, and interactive SVG fault timeline benchmark."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+dependencies = [
+    "pytest>=8.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "ruff>=0.6",
+    "hatchling>=1.20",
+    "editables>=0.5",
+]
+
+[project.scripts]
+faultforge = "faultforge.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/faultforge"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+target-version = "py311"
+line-length = 110
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+
+[tool.ruff.lint.per-file-ignores]
+"src/faultforge/report.py" = ["E501"]
+"src/faultforge/benchmark.py" = ["E501"]
