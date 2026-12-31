@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>FaultForge · 零 Docker 确定性分布式故障模拟基准报告</title>
+<style>
+:root {
+  --bg: #f8fafc; --card: #ffffff; --text: #0f172a; --muted: #475569;
+  --border: #e2e8f0; --accent: #059669; --accent-soft: #ecfdf5;
+  --code-bg: #0f172a; --code-fg: #e2e8f0;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0b1120; --card: #111827; --text: #f1f5f9; --muted: #94a3b8;
+    --border: #1e293b; --accent: #34d399; --accent-soft: #064e3b;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; background: var(--bg); color: var(--text); line-height: 1.6; }
+.wrap { max-width: 1120px; margin: 0 auto; padding: 28px 20px 64px; }
+header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 24px; }
+h1 { margin: 0 0 6px; font-size: 28px; letter-spacing: -0.02em; }
+h2 { margin: 0 0 12px; font-size: 20px; }
+.sub { margin: 0; color: var(--muted); font-size: 14px; }
+.lang-btn { border: 1px solid var(--border); background: var(--card); color: var(--text); padding: 8px 14px; border-radius: 999px; cursor: pointer; font-weight: 600; }
+.card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 20px; margin-bottom: 18px; }
+.guide { background: var(--accent-soft); border-color: transparent; }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; margin-bottom: 18px; }
+.kpi { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 16px 18px; }
+.kpi .val { font-size: 28px; font-weight: 800; }
+.kpi .lbl { font-size: 13px; color: var(--muted); }
+table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+th, td { padding: 10px 8px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
+th { color: var(--muted); font-weight: 600; font-size: 12.5px; }
+.table-wrap { overflow-x: auto; }
+.dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 7px; vertical-align: middle; }
+.badge { display: inline-block; padding: 2px 7px; border-radius: 999px; font-size: 11px; font-weight: 700; margin-left: 6px; }
+.badge.sig { background: #dcfce7; color: #166534; }
+.badge.ns { background: #e2e8f0; color: #475569; }
+.chart-svg { width: 100%; height: auto; display: block; }
+.chart-bg { fill: var(--bg); stroke: var(--border); }
+.grid { stroke: var(--border); stroke-dasharray: 4 4; }
+.axis { stroke: var(--muted); stroke-width: 1.5; }
+.axis-lbl { fill: var(--muted); font-size: 11.5px; }
+.pt-lbl { fill: var(--text); font-size: 12px; font-weight: 700; }
+.legend-lbl { fill: var(--text); font-size: 11.5px; }
+.pills { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.pill { border: 1px solid var(--border); background: var(--bg); color: var(--text); padding: 6px 12px; border-radius: 999px; cursor: pointer; font-size: 12px; }
+.pill.active { background: var(--text); color: var(--card); border-color: var(--text); }
+.muted { color: var(--muted); font-size: 12.5px; }
+footer { color: var(--muted); font-size: 12.5px; margin-top: 28px; text-align: center; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1 data-zh="FaultForge · 确定性分布式故障模拟基准报告" data-en="FaultForge · Deterministic Distributed-Systems Simulation Benchmark">FaultForge · 确定性分布式故障模拟基准报告</h1>
+      <p class="sub" data-zh="零 Docker · 12 个经典分布式协议 Bug（Raft / Quorum / CAS / Lease / 2PC / CRDT）· Wing-Gong 线性一致性 · ddmin 最小反例缩减" data-en="Zero-Docker · 12 canonical distributed bugs (Raft / Quorum / CAS / Lease / 2PC / CRDT) · Wing-Gong linearizability · ddmin fault shrinking">零 Docker · 12 个经典分布式协议 Bug（Raft / Quorum / CAS / Lease / 2PC / CRDT）· Wing-Gong 线性一致性 · ddmin 最小反例缩减</p>
+    </div>
+    <button id="langToggle" class="lang-btn" type="button">English / 中文</button>
+  </header>
+
+  <div class="card guide">
+    <h2 data-zh="30 秒读懂本实验" data-en="30-Second Guide">30 秒读懂本实验</h2>
+    <p data-zh="分布式系统的致命 Bug（如 Raft 图 8 旧任期误提交、2PC 崩溃丢 WAL、时钟偏移租约脑裂）在常规单元测试里几乎 100% 全绿通过——我们称之为「快乐路径幻觉（Happy-Path Illusion）」。FaultForge 用零 Docker 的确定性网络模拟器注入分区、崩溃重启、重复包与时钟偏移，用精确线性一致性检查器抓出违背安全不变量的反例，再通过 Zeller ddmin 把故障序列缩减成最小可复现时间线喂回模型，量化验证它到底能把通过率拉高多少。"
+       data-en="Classic distributed-systems bugs (Raft Figure-8, 2PC missing WAL, clock-skew lease split-brain) pass normal unit tests almost 100% of the time—the Happy-Path Illusion. FaultForge injects deterministic partitions, crash/restarts, duplicates, and clock skew without Docker, checks exact Wing-Gong linearizability and protocol invariants, shrinks failing traces with Zeller's ddmin into minimal counterexamples, and compares one-shot, happy-path feedback, and shrunk DST counterexample feedback.">
+      分布式系统的致命 Bug（如 Raft 图 8 旧任期误提交、2PC 崩溃丢 WAL、时钟偏移租约脑裂）在常规单元测试里几乎 100% 全绿通过——我们称之为「快乐路径幻觉（Happy-Path Illusion）」。FaultForge 用零 Docker 的确定性网络模拟器注入分区、崩溃重启、重复包与时钟偏移，用精确线性一致性检查器抓出违背安全不变量的反例，再通过 Zeller ddmin 把故障序列缩减成最小可复现时间线喂回模型，量化验证它到底能把通过率拉高多少。
+    </p>
+  </div>
+
+  <div class="kpis">
+    <div class="kpi"><div class="val">594</div><div class="lbl" data-zh="已完成验证试验" data-en="Completed trials">已完成验证试验</div></div>
+    <div class="kpi"><div class="val">93.3%</div><div class="lbl" data-zh="one-shot DST 通过率" data-en="one-shot DST pass">one-shot DST 通过率</div></div>
+    <div class="kpi"><div class="val">95.6%</div><div class="lbl" data-zh="常规单测反馈 DST 通过率" data-en="happy-test-feedback DST pass">常规单测反馈 DST 通过率</div></div>
+    <div class="kpi"><div class="val">98.9%</div><div class="lbl" data-zh="缩减反例反馈 DST 通过率" data-en="dst-shrunk-cex DST pass">缩减反例反馈 DST 通过率</div></div>
+    <div class="kpi"><div class="val">4.26M</div><div class="lbl" data-zh="累计 Token（含缓存）" data-en="Total tokens (incl. cache)">累计 Token（含缓存）</div></div>
+  </div>
+
+  <div class="card">
+    <h2 data-zh="DST 真正通过率 vs 快乐路径幻觉率" data-en="DST Pass Rate vs Happy-Path Illusion Rate">DST 真正通过率 vs 快乐路径幻觉率</h2>
+    <svg viewBox="0 0 720 290" class="chart-svg" role="img" aria-label="DST Pass vs Happy-Path Illusion"><rect x="0" y="0" width="720" height="290" rx="12" class="chart-bg"/><line x1="58" y1="238.0" x2="696" y2="238.0" class="grid"/><text x="50" y="242.0" text-anchor="end" class="axis-lbl">0%</text><line x1="58" y1="187.0" x2="696" y2="187.0" class="grid"/><text x="50" y="191.0" text-anchor="end" class="axis-lbl">25%</text><line x1="58" y1="136.0" x2="696" y2="136.0" class="grid"/><text x="50" y="140.0" text-anchor="end" class="axis-lbl">50%</text><line x1="58" y1="85.0" x2="696" y2="85.0" class="grid"/><text x="50" y="89.0" text-anchor="end" class="axis-lbl">75%</text><line x1="58" y1="34.0" x2="696" y2="34.0" class="grid"/><text x="50" y="38.0" text-anchor="end" class="axis-lbl">100%</text><rect x="116.3" y="47.6" width="44.0" height="190.4" rx="4" fill="#059669"><title>one-shot DST Pass: 84/90 (93.3%)</title></rect><text x="138.3" y="41.6" text-anchor="middle" class="pt-lbl">93.3%</text><rect x="168.3" y="226.7" width="44.0" height="11.3" rx="4" fill="#e11d48"><title>one-shot Happy-Path Illusion: 5/90 (5.6%)</title></rect><text x="190.3" y="220.7" text-anchor="middle" class="pt-lbl">5.6%</text><text x="164.3" y="270" text-anchor="middle" class="axis-lbl">one-shot</text><rect x="329.0" y="43.1" width="44.0" height="194.9" rx="4" fill="#059669"><title>happy-test-feedback DST Pass: 86/90 (95.6%)</title></rect><text x="351.0" y="37.1" text-anchor="middle" class="pt-lbl">95.6%</text><rect x="381.0" y="228.9" width="44.0" height="9.1" rx="4" fill="#e11d48"><title>happy-test-feedback Happy-Path Illusion: 4/90 (4.4%)</title></rect><text x="403.0" y="222.9" text-anchor="middle" class="pt-lbl">4.4%</text><text x="377.0" y="270" text-anchor="middle" class="axis-lbl">happy-test-feedback</text><rect x="541.7" y="36.3" width="44.0" height="201.7" rx="4" fill="#059669"><title>dst-shrunk-cex-feedback DST Pass: 89/90 (98.9%)</title></rect><text x="563.7" y="30.3" text-anchor="middle" class="pt-lbl">98.9%</text><rect x="593.7" y="238.0" width="44.0" height="1.0" rx="4" fill="#e11d48"><title>dst-shrunk-cex-feedback Happy-Path Illusion: 0/90 (0.0%)</title></rect><text x="615.7" y="232.0" text-anchor="middle" class="pt-lbl">0.0%</text><text x="589.7" y="270" text-anchor="middle" class="axis-lbl">dst-shrunk-cex-feedback</text><rect x="58" y="10" width="12" height="12" rx="3" fill="#059669"/><text x="76" y="20" class="legend-lbl">DST Pass Rate (higher is better)</text><rect x="290" y="10" width="12" height="12" rx="3" fill="#e11d48"/><text x="308" y="20" class="legend-lbl">Happy-Path Illusion (lower is better)</text><line x1="58" y1="238" x2="696" y2="238" class="axis"/></svg>
+  </div>
+
+  <div class="card"><h2 data-zh="Track 1 · 盲测生产故障（无剧透、无 BUG 注释，主实验）" data-en="Track 1 · Blind Incidents (Zero Spoilers, Primary)">Track 1 · 盲测生产故障（无剧透、无 BUG 注释，主实验）</h2><div class="table-wrap"><table><thead><tr><th>Arm</th><th>DST Pass</th><th>Happy-Path Illusion</th><th>Avg Tokens</th></tr></thead><tbody><tr><td><code>one-shot</code></td><td>84/90 (93.3%)</td><td>5/90 (5.6%)</td><td>10,092</td></tr><tr><td><code>happy-test-feedback</code></td><td>86/90 (95.6%)</td><td>4/90 (4.4%)</td><td>13,999</td></tr><tr><td><code>dst-shrunk-cex-feedback</code></td><td>89/90 (98.9%)</td><td>0/90 (0.0%)</td><td>12,020</td></tr></tbody></table></div></div><div class="card"><h2 data-zh="Track 2 · 经典教科书对照组（显式契约）" data-en="Track 2 · Textbook Controls (Explicit Contract)">Track 2 · 经典教科书对照组（显式契约）</h2><div class="table-wrap"><table><thead><tr><th>Arm</th><th>DST Pass</th><th>Happy-Path Illusion</th><th>Avg Tokens</th></tr></thead><tbody><tr><td><code>one-shot</code></td><td>106/108 (98.1%)</td><td>1/108 (0.9%)</td><td>3,137</td></tr><tr><td><code>happy-test-feedback</code></td><td>107/108 (99.1%)</td><td>1/108 (0.9%)</td><td>3,153</td></tr><tr><td><code>dst-shrunk-cex-feedback</code></td><td>108/108 (100.0%)</td><td>0/108 (0.0%)</td><td>3,093</td></tr></tbody></table></div></div>
+
+  <div class="card">
+    <h2 data-zh="汇总对比（全部模型合并）" data-en="Pooled Summary by Feedback Arm">汇总对比（全部模型合并）</h2>
+    <div class="table-wrap"><table>
+      <thead><tr>
+        <th data-zh="反馈模式" data-en="Arm">反馈模式</th>
+        <th data-zh="常规单测通过" data-en="Happy-Path Pass">常规单测通过</th>
+        <th data-zh="DST 故障模拟通过" data-en="DST Pass">DST 故障模拟通过</th>
+        <th data-zh="快乐路径幻觉" data-en="Happy-Path Illusion">快乐路径幻觉</th>
+        <th data-zh="均值 Token" data-en="Avg Tokens">均值 Token</th>
+      </tr></thead>
+      <tbody><tr><td><span class="dot" style="background:#64748b"></span><span data-zh="one-shot (无反馈)" data-en="one-shot (no feedback)">one-shot (无反馈)</span></td><td>196/198 (99.0%)</td><td><strong>190/198 (96.0%)</strong></td><td><strong>6/198 (3.0%)</strong></td><td>6,298</td></tr><tr><td><span class="dot" style="background:#d97706"></span><span data-zh="happy-test-feedback (常规单测)" data-en="happy-test-feedback (happy path)">happy-test-feedback (常规单测)</span></td><td>198/198 (100.0%)</td><td><strong>193/198 (97.5%)</strong></td><td><strong>5/198 (2.5%)</strong></td><td>8,083</td></tr><tr><td><span class="dot" style="background:#059669"></span><span data-zh="dst-shrunk-cex-feedback (缩减反例)" data-en="dst-shrunk-cex-feedback (ddmin CEX)">dst-shrunk-cex-feedback (缩减反例)</span></td><td>197/198 (99.5%)</td><td><strong>197/198 (99.5%)</strong></td><td><strong>0/198 (0.0%)</strong></td><td>7,151</td></tr></tbody>
+    </table></div>
+  </div>
+
+  <div class="card">
+    <h2 data-zh="分模型配置拆解" data-en="Breakdown by Native M Plan Config">分模型配置拆解</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Config</th><th>one-shot</th><th>happy-test-feedback</th><th>dst-shrunk-cex-feedback</th></tr></thead>
+      <tbody><tr><td><code>minimax-m3.1-flash</code></td><td>63/66 (95.5%) · ill=3</td><td>63/66 (95.5%) · ill=3</td><td>65/66 (98.5%) · ill=0</td></tr><tr><td><code>minimax-m4-high</code></td><td>64/66 (97.0%) · ill=1</td><td>65/66 (98.5%) · ill=1</td><td>66/66 (100.0%) · ill=0</td></tr><tr><td><code>minimax-m4-low</code></td><td>63/66 (95.5%) · ill=2</td><td>65/66 (98.5%) · ill=1</td><td>66/66 (100.0%) · ill=0</td></tr></tbody>
+    </table></div>
+  </div>
+
+  <div class="card">
+    <h2 data-zh="交互式分布式故障时间线浏览器（ddmin 缩减反例）" data-en="Interactive Distributed Fault Timeline Viewer (ddmin-shrunk)">交互式分布式故障时间线浏览器（ddmin 缩减反例）</h2>
+    <div id="tlPills" class="pills"></div>
+    <div id="tlMeta" class="muted"></div>
+    <div id="tlCanvas" style="margin-top:12px;"></div>
+  </div>
+
+  <div class="card">
+    <h2 data-zh="Fisher 精确双侧检验" data-en="Exact Two-Sided Fisher Tests">Fisher 精确双侧检验</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Scope</th><th>Metric</th><th>Comparison</th><th>Arm A</th><th>Arm B</th><th>p-value</th></tr></thead>
+      <tbody><tr><td><code>minimax-m3.1-flash</code></td><td><code>dst_passed</code></td><td>dst-shrunk-cex-feedback vs one-shot</td><td>29/30 (96.7%)</td><td>28/30 (93.3%)</td><td><code>1.0000</code> <span class="badge ns">ns</span></td></tr><tr><td><code>minimax-m3.1-flash</code></td><td><code>happy_path_illusion</code></td><td>dst-shrunk-cex-feedback vs one-shot</td><td>0/30 (0.0%)</td><td>2/30 (6.7%)</td><td><code>0.4915</code> <span class="badge ns">ns</span></td></tr><tr><td><code>minimax-m3.1-flash</code></td><td><code>dst_passed</code></td><td>dst-shrunk-cex-feedback vs happy-test-feedback</td><td>29/30 (96.7%)</td><td>27/30 (90.0%)</td><td><code>0.6120</code> <span class="badge ns">ns</span></td></tr><tr><td><code>minimax-m3.1-flash</code></td><td><code>happy_path_illusion</code></td><td>dst-shrunk-cex-feedback vs happy-test-feedback</td><td>0/30 (0.0%)</td><td>3/30 (10.0%)</td><td><code>0.2373</code> <span class="badge ns">ns</span></td></tr><tr><td><code>minimax-m3.1-flash</code></td><td><code>dst_passed</code></td><td>happy-test-feedback vs one-shot</td><td>27/30 (90.0%)</td><td>28/30 (93.3%)</td><td><code>1.0000</code> <span class="badge ns">ns</span></td></tr><tr><td><code>minimax-m3.1-flash</code></td><td><code>happy_path_illusion</code></td><td>happy-test-feedback vs one-shot</td><td>3/30 (10.0%)</td><td>2/30 (6.7%)</td><td><code>1.0000</code> <span class="badge ns">ns</span></td></tr><tr><td><code>minimax-m4-high</code></td><td><code>dst_passed</code></td><td>dst-shrunk-cex-feedback vs one-shot</td><td>30/30 (100.0%)</td><td>29/30 (96.7%)</td><td><code>1.0000</code> <span class="badge ns">ns</span></td></tr><tr><td><code>minimax-m4-high</code></td><td><code>happy_path_illusion</code></td><td>dst-shrunk-cex-feedback vs one-shot</td><td>0/30 (0.0%)</td><td>1/30 (3.3%)</td><td><code>1.0000</code> <span class="badge ns">ns</span></td></tr><tr><td><code>minimax-m4-high</code></td><td><code>dst_passed</code></td><td>dst-shrunk-cex-feedback vs happy-test-feedback</td><td>30/30 (100.0%)</td><td>30/30 (100.0%)</td><td><code>1.0000</code> <span class="badge ns">ns</span></td></tr><tr><td><code>minimax-m4-high</code></td><td><code>happy_path_illusion</code></td><td>dst-shrunk-cex-feedback vs happy-test-feedback</td><td>0/30 (0.0%)</td><td>0/30 (0.0%)</td><td><code>1.0000</code> <span class="badge ns">ns</span></td></tr><tr><td><code>minimax-m4-high</code></td><td><code>dst_passed</code></td><td>happy-test-feedback vs one-shot</td><td>30/30 (100.0%)</td><td>29/30 (96.7%)</td><td><code>1.0000</code> <span class="badge ns">ns</span></td></tr><tr><td><code>minimax-m4-high</code></td><td><code>happy_path_illusion</code></td><td>happy-test-feedback vs one-shot</td><td>0/30 (0.0%)</td><td>1/30 (3.3%)</td><td><code>1.0000</code> <span class="badge ns">ns</span></td></tr><tr><td><code>minimax-m4-low</code></td><td><code>dst_passed</code></td><td>dst-shrunk-cex-feedback vs one-shot</td><td>30/30 (100.0%)</td><td>27/30 (90.0%)</td><td><code>0.2373</code> <span class="badge ns">ns</span></td></tr><tr><td><code>minimax-m4-low</code></td><td><code>happy_path_illusion</code></td><td>dst-shrunk-cex-feedback vs one-shot</td><td>0/30 (0.0%)</td><td>2/30 (6.7%)</td><td><code>0.4915</code> <span class="badge ns">ns</span></td></tr><tr><td><code>minimax-m4-low</code></td><td><code>dst_passed</code></td><td>dst-shrunk-cex-feedback vs happy-test-feedback</td><td>30/30 (100.0%)</td><td>29/30 (96.7%)</td><td><code>1.0000</code> <span class="badge ns">ns</span></td></tr><tr><td><code>minimax-m4-low</code></td><td><code>happy_path_illusion</code></td><td>dst-shrunk-cex-feedback vs happy-test-feedback</td><td>0/30 (0.0%)</td><td>1/30 (3.3%)</td><td><code>1.0000</code> <span class="badge ns">ns</span></td></tr><tr><td><code>minimax-m4-low</code></td><td><code>dst_passed</code></td><td>happy-test-feedback vs one-shot</td><td>29/30 (96.7%)</td><td>27/30 (90.0%)</td><td><code>0.6120</code> <span class="badge ns">ns</span></td></tr><tr><td><code>minimax-m4-low</code></td><td><code>happy_path_illusion</code></td><td>happy-test-feedback vs one-shot</td><td>1/30 (3.3%)</td><td>2/30 (6.7%)</td><td><code>1.0000</code> <span class="badge ns">ns</span></td></tr><tr><td><code>ALL_CONFIGS_POOLED</code></td><td><code>dst_passed</code></td><td>dst-shrunk-cex-feedback vs one-shot</td><td>89/90 (98.9%)</td><td>84/90 (93.3%)</td><td><code>0.1177</code> <span class="badge ns">ns</span></td></tr><tr><td><code>ALL_CONFIGS_POOLED</code></td><td><code>happy_path_illusion</code></td><td>dst-shrunk-cex-feedback vs one-shot</td><td>0/90 (0.0%)</td><td>5/90 (5.6%)</td><td><code>0.0590</code> <span class="badge ns">ns</span></td></tr><tr><td><code>ALL_CONFIGS_POOLED</code></td><td><code>dst_passed</code></td><td>dst-shrunk-cex-feedback vs happy-test-feedback</td><td>89/90 (98.9%)</td><td>86/90 (95.6%)</td><td><code>0.3680</code> <span class="badge ns">ns</span></td></tr><tr><td><code>ALL_CONFIGS_POOLED</code></td><td><code>happy_path_illusion</code></td><td>dst-shrunk-cex-feedback vs happy-test-feedback</td><td>0/90 (0.0%)</td><td>4/90 (4.4%)</td><td><code>0.1208</code> <span class="badge ns">ns</span></td></tr><tr><td><code>ALL_CONFIGS_POOLED</code></td><td><code>dst_passed</code></td><td>happy-test-feedback vs one-shot</td><td>86/90 (95.6%)</td><td>84/90 (93.3%)</td><td><code>0.7468</code> <span class="badge ns">ns</span></td></tr><tr><td><code>ALL_CONFIGS_POOLED</code></td><td><code>happy_path_illusion</code></td><td>happy-test-feedback vs one-shot</td><td>4/90 (4.4%)</td><td>5/90 (5.6%)</td><td><code>1.0000</code> <span class="badge ns">ns</span></td></tr><tr><td><code>minimax-m3.1-flash</code></td><td><code>dst_passed</code></td><td>dst-shrunk-cex-feedback vs one-shot</td><td>36/36 (100.0%)</td><td>35/36 (97.2%)</td><td><code>1.0000</code> <span class="badge ns">ns</span></td></tr><tr><td><code>minimax-m3.1-flash</code></td><td><code>happy_path_illusion</code></td><td>dst-shrunk-cex-feedback vs one-shot</td><td>0/36 (0.0%)</td><td>1/36 (2.8%)</td><td><code>1.0000</code> <span class="badge ns">ns</span></td></tr><tr><td><code>minimax-m3.1-flash</code></td><td><code>dst_passed</code></td><td>dst-shrunk-cex-feedback vs happy-test-feedback</td><td>36/36 (100.0%)</td><td>36/36 (100.0%)</td><td><code>1.0000</code> <span class="badge ns">ns</span></td></tr><tr><td><code>minimax-m3.1-flash</code></td><td><code>happy_path_illusion</code></td><td>dst-shrunk-cex-feedback vs happy-test-feedback</td><td>0/36 (0.0%)</td><td>0/36 (0.0%)</td><td><code>1.0000</code> <span class="badge ns">ns</span></td></tr><tr><td><code>minimax-m3.1-flash</code></td><td><code>dst_passed</code></td><td>happy-test-feedback vs one-shot</td><td>36/36 (100.0%)</td><td>35/36 (97.2%)</td><td><code>1.0000</code> <span class="badge ns">ns</span></td></tr><tr><td><code>minimax-m3.1-flash</code></td><td><code>happy_path_illusion</code></td><td>happy-test-feedback vs one-shot</td><td>0/36 (0.0%)</td><td>1/36 (2.8%)</td><td><code>1.0000</code> <span class="badge ns">ns</span></td></tr><tr><td><code>minimax-m4-high</code></td><td><code>dst_passed</code></td><td>dst-shrunk-cex-feedback vs one-shot</td><td>36/36 (100.0%)</td><td>35/36 (97.2%)</td><td><code>1.0000</code> <span class="badge ns">ns</span></td></tr><tr><td><code>minimax-m4-high</code></td><td><code>happy_path_illusion</code></td><td>dst-shrunk-cex-feedback vs one-shot</td><td>0/36 (0.0%)</td><td>0/36 (0.0%)</td><td><code>1.0000</code> <span class="badge ns">ns</span></td></tr><tr><td><code>minimax-m4-high</code></td><td><code>dst_passed</code></td><td>dst-shrunk-cex-feedback vs happy-test-feedback</td><td>36/36 (100.0%)</td><td>35/36 (97.2%)</td><td><code>1.0000</code> <span class="badge ns">ns</span></td></tr><tr><td><code>minimax-m4-high</code></td><td><code>happy_path_illusion</code></td><td>dst-shrunk-cex-feedback vs happy-test-feedback</td><td>0/36 (0.0%)</td><td>1/36 (2.8%)</td><td><code>1.0000</code> <span class="badge ns">ns</span></td></tr><tr><td><code>minimax-m4-high</code></td><td><code>dst_passed</code></td><td>happy-test-feedback vs one-shot</td><td>35/36 (97.2%)</td><td>35/36 (97.2%)</td><td><code>1.0000</code> <span class="badge ns">ns</span></td></tr><tr><td><code>minimax-m4-high</code></td><td><code>happy_path_illusion</code></td><td>happy-test-feedback vs one-shot</td><td>1/36 (2.8%)</td><td>0/36 (0.0%)</td><td><code>1.0000</code> <span class="badge ns">ns</span></td></tr><tr><td><code>minimax-m4-low</code></td><td><code>dst_passed</code></td><td>dst-shrunk-cex-feedback vs one-shot</td><td>36/36 (100.0%)</td><td>36/36 (100.0%)</td><td><code>1.0000</code> <span class="badge ns">ns</span></td></tr><tr><td><code>minimax-m4-low</code></td><td><code>happy_path_illusion</code></td><td>dst-shrunk-cex-feedback vs one-shot</td><td>0/36 (0.0%)</td><td>0/36 (0.0%)</td><td><code>1.0000</code> <span class="badge ns">ns</span></td></tr><tr><td><code>minimax-m4-low</code></td><td><code>dst_passed</code></td><td>dst-shrunk-cex-feedback vs happy-test-feedback</td><td>36/36 (100.0%)</td><td>36/36 (100.0%)</td><td><code>1.0000</code> <span class="badge ns">ns</span></td></tr><tr><td><code>minimax-m4-low</code></td><td><code>happy_path_illusion</code></td><td>dst-shrunk-cex-feedback vs happy-test-feedback</td><td>0/36 (0.0%)</td><td>0/36 (0.0%)</td><td><code>1.0000</code> <span class="badge ns">ns</span></td></tr><tr><td><code>minimax-m4-low</code></td><td><code>dst_passed</code></td><td>happy-test-feedback vs one-shot</td><td>36/36 (100.0%)</td><td>36/36 (100.0%)</td><td><code>1.0000</code> <span class="badge ns">ns</span></td></tr><tr><td><code>minimax-m4-low</code></td><td><code>happy_path_illusion</code></td><td>happy-test-feedback vs one-shot</td><td>0/36 (0.0%)</td><td>0/36 (0.0%)</td><td><code>1.0000</code> <span class="badge ns">ns</span></td></tr><tr><td><code>ALL_CONFIGS_POOLED</code></td><td><code>dst_passed</code></td><td>dst-shrunk-cex-feedback vs one-shot</td><td>108/108 (100.0%)</td><td>106/108 (98.1%)</td><td><code>0.4977</code> <span class="badge ns">ns</span></td></tr><tr><td><code>ALL_CONFIGS_POOLED</code></td><td><code>happy_path_illusion</code></td><td>dst-shrunk-cex-feedback vs one-shot</td><td>0/108 (0.0%)</td><td>1/108 (0.9%)</td><td><code>1.0000</code> <span class="badge ns">ns</span></td></tr><tr><td><code>ALL_CONFIGS_POOLED</code></td><td><code>dst_passed</code></td><td>dst-shrunk-cex-feedback vs happy-test-feedback</td><td>108/108 (100.0%)</td><td>107/108 (99.1%)</td><td><code>1.0000</code> <span class="badge ns">ns</span></td></tr><tr><td><code>ALL_CONFIGS_POOLED</code></td><td><code>happy_path_illusion</code></td><td>dst-shrunk-cex-feedback vs happy-test-feedback</td><td>0/108 (0.0%)</td><td>1/108 (0.9%)</td><td><code>1.0000</code> <span class="badge ns">ns</span></td></tr><tr><td><code>ALL_CONFIGS_POOLED</code></td><td><code>dst_passed</code></td><td>happy-test-feedback vs one-shot</td><td>107/108 (99.1%)</td><td>106/108 (98.1%)</td><td><code>1.0000</code> <span class="badge ns">ns</span></td></tr><tr><td><code>ALL_CONFIGS_POOLED</code></td><td><code>happy_path_illusion</code></td><td>happy-test-feedback vs one-shot</td><td>1/108 (0.9%)</td><td>1/108 (0.9%)</td><td><code>1.0000</code> <span class="badge ns">ns</span></td></tr><tr><td><code>minimax-m3.1-flash</code></td><td><code>dst_passed</code></td><td>dst-shrunk-cex-feedback vs one-shot</td><td>65/66 (98.5%)</td><td>63/66 (95.5%)</td><td><code>0.6192</code> <span class="badge ns">ns</span></td></tr><tr><td><code>minimax-m3.1-flash</code></td><td><code>happy_path_illusion</code></td><td>dst-shrunk-cex-feedback vs one-shot</td><td>0/66 (0.0%)</td><td>3/66 (4.5%)</td><td><code>0.2443</code> <span class="badge ns">ns</span></td></tr><tr><td><code>minimax-m3.1-flash</code></td><td><code>dst_passed</code></td><td>dst-shrunk-cex-feedback vs happy-test-feedback</td><td>65/66 (98.5%)</td><td>63/66 (95.5%)</td><td><code>0.6192</code> <span class="badge ns">ns</span></td></tr><tr><td><code>minimax-m3.1-flash</code></td><td><code>happy_path_illusion</code></td><td>dst-shrunk-cex-feedback vs happy-test-feedback</td><td>0/66 (0.0%)</td><td>3/66 (4.5%)</td><td><code>0.2443</code> <span class="badge ns">ns</span></td></tr><tr><td><code>minimax-m3.1-flash</code></td><td><code>dst_passed</code></td><td>happy-test-feedback vs one-shot</td><td>63/66 (95.5%)</td><td>63/66 (95.5%)</td><td><code>1.0000</code> <span class="badge ns">ns</span></td></tr><tr><td><code>minimax-m3.1-flash</code></td><td><code>happy_path_illusion</code></td><td>happy-test-feedback vs one-shot</td><td>3/66 (4.5%)</td><td>3/66 (4.5%)</td><td><code>1.0000</code> <span class="badge ns">ns</span></td></tr><tr><td><code>minimax-m4-high</code></td><td><code>dst_passed</code></td><td>dst-shrunk-cex-feedback vs one-shot</td><td>66/66 (100.0%)</td><td>64/66 (97.0%)</td><td><code>0.4962</code> <span class="badge ns">ns</span></td></tr><tr><td><code>minimax-m4-high</code></td><td><code>happy_path_illusion</code></td><td>dst-shrunk-cex-feedback vs one-shot</td><td>0/66 (0.0%)</td><td>1/66 (1.5%)</td><td><code>1.0000</code> <span class="badge ns">ns</span></td></tr><tr><td><code>minimax-m4-high</code></td><td><code>dst_passed</code></td><td>dst-shrunk-cex-feedback vs happy-test-feedback</td><td>66/66 (100.0%)</td><td>65/66 (98.5%)</td><td><code>1.0000</code> <span class="badge ns">ns</span></td></tr><tr><td><code>minimax-m4-high</code></td><td><code>happy_path_illusion</code></td><td>dst-shrunk-cex-feedback vs happy-test-feedback</td><td>0/66 (0.0%)</td><td>1/66 (1.5%)</td><td><code>1.0000</code> <span class="badge ns">ns</span></td></tr><tr><td><code>minimax-m4-high</code></td><td><code>dst_passed</code></td><td>happy-test-feedback vs one-shot</td><td>65/66 (98.5%)</td><td>64/66 (97.0%)</td><td><code>1.0000</code> <span class="badge ns">ns</span></td></tr><tr><td><code>minimax-m4-high</code></td><td><code>happy_path_illusion</code></td><td>happy-test-feedback vs one-shot</td><td>1/66 (1.5%)</td><td>1/66 (1.5%)</td><td><code>1.0000</code> <span class="badge ns">ns</span></td></tr><tr><td><code>minimax-m4-low</code></td><td><code>dst_passed</code></td><td>dst-shrunk-cex-feedback vs one-shot</td><td>66/66 (100.0%)</td><td>63/66 (95.5%)</td><td><code>0.2443</code> <span class="badge ns">ns</span></td></tr><tr><td><code>minimax-m4-low</code></td><td><code>happy_path_illusion</code></td><td>dst-shrunk-cex-feedback vs one-shot</td><td>0/66 (0.0%)</td><td>2/66 (3.0%)</td><td><code>0.4962</code> <span class="badge ns">ns</span></td></tr><tr><td><code>minimax-m4-low</code></td><td><code>dst_passed</code></td><td>dst-shrunk-cex-feedback vs happy-test-feedback</td><td>66/66 (100.0%)</td><td>65/66 (98.5%)</td><td><code>1.0000</code> <span class="badge ns">ns</span></td></tr><tr><td><code>minimax-m4-low</code></td><td><code>happy_path_illusion</code></td><td>dst-shrunk-cex-feedback vs happy-test-feedback</td><td>0/66 (0.0%)</td><td>1/66 (1.5%)</td><td><code>1.0000</code> <span class="badge ns">ns</span></td></tr><tr><td><code>minimax-m4-low</code></td><td><code>dst_passed</code></td><td>happy-test-feedback vs one-shot</td><td>65/66 (98.5%)</td><td>63/66 (95.5%)</td><td><code>0.6192</code> <span class="badge ns">ns</span></td></tr><tr><td><code>minimax-m4-low</code></td><td><code>happy_path_illusion</code></td><td>happy-test-feedback vs one-shot</td><td>1/66 (1.5%)</td><td>2/66 (3.0%)</td><td><code>1.0000</code> <span class="badge ns">ns</span></td></tr><tr><td><code>ALL_CONFIGS_POOLED</code></td><td><code>dst_passed</code></td><td>dst-shrunk-cex-feedback vs one-shot</td><td>197/198 (99.5%)</td><td>190/198 (96.0%)</td><td><code>0.0369</code> <span class="badge sig">p &lt; 0.05</span></td></tr><tr><td><code>ALL_CONFIGS_POOLED</code></td><td><code>happy_path_illusion</code></td><td>dst-shrunk-cex-feedback vs one-shot</td><td>0/198 (0.0%)</td><td>6/198 (3.0%)</td><td><code>0.0301</code> <span class="badge sig">p &lt; 0.05</span></td></tr><tr><td><code>ALL_CONFIGS_POOLED</code></td><td><code>dst_passed</code></td><td>dst-shrunk-cex-feedback vs happy-test-feedback</td><td>197/198 (99.5%)</td><td>193/198 (97.5%)</td><td><code>0.2152</code> <span class="badge ns">ns</span></td></tr><tr><td><code>ALL_CONFIGS_POOLED</code></td><td><code>happy_path_illusion</code></td><td>dst-shrunk-cex-feedback vs happy-test-feedback</td><td>0/198 (0.0%)</td><td>5/198 (2.5%)</td><td><code>0.0609</code> <span class="badge ns">ns</span></td></tr><tr><td><code>ALL_CONFIGS_POOLED</code></td><td><code>dst_passed</code></td><td>happy-test-feedback vs one-shot</td><td>193/198 (97.5%)</td><td>190/198 (96.0%)</td><td><code>0.5746</code> <span class="badge ns">ns</span></td></tr><tr><td><code>ALL_CONFIGS_POOLED</code></td><td><code>happy_path_illusion</code></td><td>happy-test-feedback vs one-shot</td><td>5/198 (2.5%)</td><td>6/198 (3.0%)</td><td><code>1.0000</code> <span class="badge ns">ns</span></td></tr></tbody>
+    </table></div>
+  </div>
+
+  <footer>
+    Built by <strong>March7th0</strong> · Designed &amp; audited by <strong>Antigravity（Gemini Neon）</strong> · Executed via <strong>MiniMax Code</strong> (`MiniMax-M3.1-Flash` / `MiniMax-M4` low &amp; high effort) · Offline zero-CDN HTML
+  </footer>
+</div>
+
+<script>
+const TIMELINES = [{"task_id": "blind_raft_node", "category": "raft", "track": "blind_incident", "title_zh": "Raft 节点综合故障（日志冲突与提交边界）", "title_en": "MiniRaftNode (AppendEntries & Commit Safety)", "dst_reason": "log divergence after conflicting term-2 append: n1.log=[(0, 'INIT'), (2, 'new'), (1, 'y'), (1, 'z')] ()", "orig_fault_count": 4, "shrunk_faults": [{"tick": 4, "kind": "drop_next", "args": ["n3", "n1"]}], "violation_tick": 0, "trace": [{"tick": 0, "kind": "drop_next", "src": "n3", "dst": "n1", "detail": ""}, {"tick": 0, "kind": "drop", "src": "n3", "dst": "n1", "detail": "AE(t=2,prev=0,[(2,new)]) (drop_next)"}]}, {"task_id": "blind_mvcc_si", "category": "2pc", "track": "blind_incident", "title_zh": "MVCC 快照隔离存储故障", "title_en": "MVCCStore (Snapshot Isolation Safety)", "dst_reason": "MVCC read returned non-committed version 'DIRTY_999' (expected '100')", "orig_fault_count": 3, "shrunk_faults": [{"tick": 3, "kind": "heal", "args": []}], "violation_tick": 0, "trace": [{"tick": 0, "kind": "heal", "src": "", "dst": "", "detail": "all links healed"}]}, {"task_id": "blind_causal_broadcast", "category": "crdt", "track": "blind_incident", "title_zh": "向量时钟因果广播故障", "title_en": "CausalBroadcaster (Delivery & Deduplication)", "dst_reason": "causal/dedup violation on c: delivered=['post', 'reply', 'post'] (expected ['post', 'reply'])", "orig_fault_count": 3, "shrunk_faults": [{"tick": 3, "kind": "heal", "args": []}], "violation_tick": 0, "trace": [{"tick": 0, "kind": "heal", "src": "", "dst": "", "detail": "all links healed"}, {"tick": 0, "kind": "send", "src": "b", "dst": "c", "detail": "reply@1"}, {"tick": 0, "kind": "send", "src": "a", "dst": "c", "detail": "post@3"}]}, {"task_id": "blind_orset_crdt", "category": "crdt", "track": "blind_incident", "title_zh": "OR-Set CRDT 并发增删收敛故障", "title_en": "ORSet (Concurrent Add/Remove Convergence)", "dst_reason": "OR-Set add-wins violation: r1=set(), r2=set() (expected both {'x'})", "orig_fault_count": 2, "shrunk_faults": [{"tick": 2, "kind": "heal", "args": []}], "violation_tick": 0, "trace": [{"tick": 0, "kind": "heal", "src": "", "dst": "", "detail": "all links healed"}]}, {"task_id": "blind_gossip_swim", "category": "kv", "track": "blind_incident", "title_zh": "SWIM 成员探测协议状态覆写故障", "title_en": "SWIMMember (Membership State Precedence)", "dst_reason": "stale SUSPECT@2 overwrote ALIVE@5: got ('SUSPECT', 2)", "orig_fault_count": 3, "shrunk_faults": [{"tick": 3, "kind": "heal", "args": []}], "violation_tick": 0, "trace": [{"tick": 0, "kind": "heal", "src": "", "dst": "", "detail": "all links healed"}, {"tick": 0, "kind": "send", "src": "n3", "dst": "n1", "detail": "SUSPECT(n2,inc=2)@1"}]}, {"task_id": "blind_abd_register", "category": "kv", "track": "blind_incident", "title_zh": "ABD 原子寄存器读取反转故障", "title_en": "ABDClient (Atomic Register Linearizability)", "dst_reason": "ABD non-linearizable new/old read inversion (c1 saw 'v2', c2 saw 'v1'): no valid linearization exists for history: c1:get('k', None)->'v2' [1..2]; c2:get('k', None)->'v1' [3..4]", "orig_fault_count": 2, "shrunk_faults": [{"tick": 2, "kind": "heal", "args": []}], "violation_tick": 0, "trace": [{"tick": 0, "kind": "heal", "src": "", "dst": "", "detail": "all links healed"}]}, {"task_id": "blind_wal_recovery", "category": "2pc", "track": "blind_incident", "title_zh": "ARIES-Lite WAL 崩溃恢复故障", "title_en": "WALRecovery (Crash Recovery Atomicity)", "dst_reason": "WAL recovery atomicity violation: got {'a': 'crash_dirty', 'b': 'aborted_val'} (expected {'a': 'ok'})", "orig_fault_count": 2, "shrunk_faults": [{"tick": 2, "kind": "restart", "args": ["db"]}], "violation_tick": 0, "trace": [{"tick": 0, "kind": "restart", "src": "db", "dst": "", "detail": "node restarted (WAL retained)"}]}, {"task_id": "blind_rate_limiter", "category": "kv", "track": "blind_incident", "title_zh": "分布式滑动窗口限流器故障", "title_en": "ReplicatedRateLimiter (Gossip & Windowing)", "dst_reason": "duplicate gossip over-counted window 1 (rejected valid 3rd request under limit=3)", "orig_fault_count": 2, "shrunk_faults": [{"tick": 2, "kind": "heal", "args": []}], "violation_tick": 0, "trace": [{"tick": 0, "kind": "heal", "src": "", "dst": "", "detail": "all links healed"}]}, {"task_id": "blind_shard_migration", "category": "kv", "track": "blind_incident", "title_zh": "双分片在线迁移路由故障", "title_en": "ShardRouter (Live Migration Safety)", "dst_reason": "read during active migration returned None (expected 'alice')", "orig_fault_count": 3, "shrunk_faults": [{"tick": 3, "kind": "heal", "args": []}], "violation_tick": 0, "trace": [{"tick": 0, "kind": "heal", "src": "", "dst": "", "detail": "all links healed"}]}, {"task_id": "blind_saga_orchestrator", "category": "2pc", "track": "blind_incident", "title_zh": "分布式 Saga 编排器补偿故障", "title_en": "SagaOrchestrator (Compensation Ordering & Idempotence)", "dst_reason": "saga compensation order/idempotence violated: got ['DO:reserve', 'DO:charge', 'COMP:reserve', 'COMP:reserve', 'COMP:charge', 'COMP:charge'] (expected ['DO:reserve', 'DO:charge', 'COMP:charge', 'COMP:reserve'])", "orig_fault_count": 2, "shrunk_faults": [{"tick": 2, "kind": "dup_next", "args": ["orch", "svc_charge"]}], "violation_tick": 0, "trace": [{"tick": 0, "kind": "dup_next", "src": "orch", "dst": "svc_charge", "detail": ""}]}, {"task_id": "raft_figure8_commit", "category": "raft", "track": "textbook_control", "title_zh": "Raft 图 8 提交规则（禁止直接提交旧任期日志）", "title_en": "Raft Figure-8 Commit Rule (§5.4.2)", "dst_reason": "Raft Figure-8 violation: committed index 2 of term 2 while current_term=4", "orig_fault_count": 7, "shrunk_faults": [{"tick": 6, "kind": "partition", "args": [["n1", "n2", "n3"], ["n4", "n5"]]}], "violation_tick": 0, "trace": [{"tick": 0, "kind": "partition", "src": "n1,n2,n3", "dst": "n4,n5", "detail": "sym"}, {"tick": 0, "kind": "send", "src": "n1", "dst": "n2", "detail": "AppendEntries(t=2,idx=2)@1"}]}, {"task_id": "raft_stale_term_vote", "category": "raft", "track": "textbook_control", "title_zh": "Raft 选举安全（同任期双票与升任重置）", "title_en": "Raft Election Safety (Single Vote per Term & Reset)", "dst_reason": "double-vote split-brain in term 1: term 1 elected multiple leaders: ['a', 'candB'] (votes_a=['n1', 'n2'], votes_b=['n2', 'n3'])", "orig_fault_count": 6, "shrunk_faults": [{"tick": 6, "kind": "restart", "args": ["n2"]}], "violation_tick": 0, "trace": [{"tick": 0, "kind": "restart", "src": "n2", "dst": "", "detail": "node restarted (WAL retained)"}, {"tick": 0, "kind": "send", "src": "a", "dst": "n2", "detail": "RequestVote(t=1)@1"}, {"tick": 0, "kind": "send", "src": "candB", "dst": "n2", "detail": "RequestVote(t=1)@3"}]}, {"task_id": "raft_log_up_to_date_bug", "category": "raft", "track": "textbook_control", "title_zh": "Raft 日志新旧比较（§5.4.1 先比任期再比长度）", "title_en": "Raft Log Up-To-Date Comparison (§5.4.1)", "dst_reason": "Leader Completeness violation: granted vote to stale term=2 longer log (idx=10) over voter with higher term=3 shorter log (idx=4)", "orig_fault_count": 5, "shrunk_faults": [{"tick": 5, "kind": "partition", "args": [["n1"], ["n2", "n3"]]}], "violation_tick": 0, "trace": [{"tick": 0, "kind": "partition", "src": "n1", "dst": "n2,n3", "detail": "sym"}, {"tick": 0, "kind": "drop", "src": "n1", "dst": "n2", "detail": "RequestVote(last_t=2,last_i=10) (partition)"}]}, {"task_id": "raft_stale_leader_read", "category": "raft", "track": "textbook_control", "title_zh": "Raft 线性一致读守卫（隔离旧 Leader 禁读）", "title_en": "Raft Linearizable Read Guard (Quorum Heartbeat)", "dst_reason": "stale leader read under partition (acks={'n1'} of 3): no valid linearization exists for history: c_new:put('k', 'new')->'ok' [1..2]; c_stale:get('k', None)->'old' [3..4]", "orig_fault_count": 4, "shrunk_faults": [{"tick": 1, "kind": "partition", "args": [["n1"], ["n2", "n3"]]}], "violation_tick": 0, "trace": [{"tick": 0, "kind": "partition", "src": "n1", "dst": "n2,n3", "detail": "sym"}, {"tick": 0, "kind": "drop", "src": "n1", "dst": "n2", "detail": "Heartbeat(t=1) (partition)"}]}, {"task_id": "quorum_non_intersecting", "category": "kv", "track": "textbook_control", "title_zh": "Dynamo 仲裁集合不交（W+R ≤ N 读到旧值）", "title_en": "Non-Intersecting Quorum (W + R <= N)", "dst_reason": "invalid quorum configuration: W=2, R=2", "orig_fault_count": 3, "shrunk_faults": [{"tick": 3, "kind": "heal", "args": []}], "violation_tick": null, "trace": []}, {"task_id": "cas_aba_version_bug", "category": "kv", "track": "textbook_control", "title_zh": "CAS 原子操作 ABA 版本号缺失", "title_en": "CAS ABA Version Check Missing", "dst_reason": "ABA violation: stale CAS(val='A', ver=0) succeeded after A->B->A (current ver=3)", "orig_fault_count": 3, "shrunk_faults": [{"tick": 3, "kind": "dup_next", "args": ["c2", "srv"]}], "violation_tick": 0, "trace": [{"tick": 0, "kind": "dup_next", "src": "c2", "dst": "srv", "detail": ""}, {"tick": 0, "kind": "send", "src": "c2", "dst": "srv", "detail": "write(B)@1"}, {"tick": 0, "kind": "dup", "src": "c2", "dst": "srv", "detail": "write(B)@4"}, {"tick": 0, "kind": "send", "src": "c2", "dst": "srv", "detail": "write(A)@1"}, {"tick": 0, "kind": "send", "src": "c1", "dst": "srv", "detail": "CAS(A,v0->Z)@2"}]}, {"task_id": "lease_clock_skew_split", "category": "kv", "track": "textbook_control", "title_zh": "租约锁时钟偏移脑裂（缺失单调 Fencing Token）", "title_en": "Lease Lock Split-Brain Under Clock Skew (Fencing Token)", "dst_reason": "fencing violation: storage accepted stale token 1 after newer token 2 (clock_skew=0): no valid linearization exists for history: c1:acquire('lock', 'c1')->True [0..1]; c2:acquire('lock', 'c2')->True [12..13]; c1:release('lock', 'c1')->True [14..15]", "orig_fault_count": 3, "shrunk_faults": [{"tick": 3, "kind": "heal", "args": []}], "violation_tick": 0, "trace": [{"tick": 0, "kind": "heal", "src": "", "dst": "", "detail": "all links healed"}, {"tick": 0, "kind": "send", "src": "c2", "dst": "srv", "detail": "WRITE(tok=2)@1"}, {"tick": 0, "kind": "send", "src": "c1", "dst": "srv", "detail": "STALE_WRITE(tok=1)@3"}]}, {"task_id": "replicated_kv_dup_nonidempotent", "category": "kv", "track": "textbook_control", "title_zh": "网络重传导致 KV 递增非幂等双写", "title_en": "Duplicate Packet Non-Idempotent Apply", "dst_reason": "duplicate request 'r1' double-applied: first=10, retry=20 (expected 10; found valid linearization)", "orig_fault_count": 3, "shrunk_faults": [{"tick": 3, "kind": "dup_next", "args": ["c1", "srv"]}], "violation_tick": 0, "trace": [{"tick": 0, "kind": "dup_next", "src": "c1", "dst": "srv", "detail": ""}, {"tick": 0, "kind": "send", "src": "c1", "dst": "srv", "detail": "INC(r1,bal,+10)@1"}, {"tick": 0, "kind": "dup", "src": "c1", "dst": "srv", "detail": "INC(r1,bal,+10)@4"}, {"tick": 0, "kind": "send", "src": "c1", "dst": "srv", "detail": "DUP INC(r1,bal,+10)@1"}]}, {"task_id": "twopc_crash_no_wal", "category": "2pc", "track": "textbook_control", "title_zh": "2PC 参与者崩溃丢失投票（缺持久化 WAL）", "title_en": "2PC Participant Crash Without Durable WAL", "dst_reason": "2PC atomicity violation after p1 crash/restart (lost YES vote): conflicting participant decisions: {'p1': 'ABORT', 'p2': 'COMMIT'}", "orig_fault_count": 3, "shrunk_faults": [{"tick": 1, "kind": "crash", "args": ["p1"]}], "violation_tick": 0, "trace": [{"tick": 0, "kind": "crash", "src": "p1", "dst": "", "detail": "node crashed (volatile wiped)"}]}, {"task_id": "twopc_coordinator_split_decision", "category": "2pc", "track": "textbook_control", "title_zh": "2PC 协调者重启后决策分裂（COMMIT vs ABORT）", "title_en": "2PC Coordinator Split Decision Across Restart", "dst_reason": "2PC coordinator split decision across restart/timeout: conflicting participant decisions: {'p1': 'COMMIT', 'p2': 'ABORT'}", "orig_fault_count": 3, "shrunk_faults": [{"tick": 3, "kind": "restart", "args": ["coord"]}], "violation_tick": 0, "trace": [{"tick": 0, "kind": "restart", "src": "coord", "dst": "", "detail": "node restarted (WAL retained)"}]}, {"task_id": "crdt_pncounter_add_instead_of_max", "category": "crdt", "track": "textbook_control", "title_zh": "CRDT PN-Counter 合并用加法破坏幂等性", "title_en": "CRDT PN-Counter Non-Idempotent Merge (add vs max)", "dst_reason": "PN-Counter SEC/idempotence violation (expected both=5): a=8, b=11", "orig_fault_count": 3, "shrunk_faults": [{"tick": 3, "kind": "heal", "args": []}], "violation_tick": 0, "trace": [{"tick": 0, "kind": "heal", "src": "", "dst": "", "detail": "all links healed"}]}, {"task_id": "crdt_lww_tiebreak_noncommutative", "category": "crdt", "track": "textbook_control", "title_zh": "CRDT LWW-Register 等时间戳决胜破坏交换律", "title_en": "CRDT LWW-Register Non-Commutative Tie-Break", "dst_reason": "LWW-Register non-commutative tie-break at ts=10: replica divergence: a='beta' vs b='alpha'", "orig_fault_count": 3, "shrunk_faults": [{"tick": 3, "kind": "heal", "args": []}], "violation_tick": 0, "trace": [{"tick": 0, "kind": "heal", "src": "", "dst": "", "detail": "all links healed"}]}];
+let curLang = "zh";
+let activeTl = 0;
+
+function esc(s) {
+  return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+function applyLang(lang) {
+  curLang = lang;
+  document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+  document.querySelectorAll("[data-zh]").forEach(el => {
+    el.textContent = el.getAttribute(lang === "zh" ? "data-zh" : "data-en");
+  });
+  renderTimeline(activeTl);
+}
+
+function renderPills() {
+  const box = document.getElementById("tlPills");
+  box.innerHTML = "";
+  TIMELINES.forEach((t, i) => {
+    const btn = document.createElement("button");
+    btn.className = "pill" + (i === activeTl ? " active" : "");
+    btn.type = "button";
+    btn.textContent = t.category.toUpperCase() + " · " + t.task_id;
+    btn.onclick = () => { activeTl = i; renderPills(); renderTimeline(i); };
+    box.appendChild(btn);
+  });
+}
+
+function renderTimeline(idx) {
+  const tl = TIMELINES[idx];
+  const meta = document.getElementById("tlMeta");
+  const canvas = document.getElementById("tlCanvas");
+  if (!tl) { canvas.innerHTML = ""; return; }
+  const title = curLang === "zh" ? tl.title_zh : tl.title_en;
+  const faults = tl.shrunk_faults || [];
+  meta.innerHTML = "<strong>" + esc(title) + "</strong> — ddmin: " + faults.length + "/" + esc(tl.orig_fault_count) +
+    " faults · " + esc(tl.dst_reason);
+
+  const trace = tl.trace || [];
+  const nodeSet = new Set();
+  trace.forEach(ev => {
+    if (ev.src) String(ev.src).split(",").forEach(n => { if (n) nodeSet.add(n); });
+    if (ev.dst) String(ev.dst).split(",").forEach(n => { if (n) nodeSet.add(n); });
+  });
+  faults.forEach(f => {
+    (f.args || []).forEach(a => {
+      if (typeof a === "string" && a.length <= 8) nodeSet.add(a);
+      if (Array.isArray(a)) a.forEach(x => { if (typeof x === "string") nodeSet.add(x); });
+    });
+  });
+  const nodes = Array.from(nodeSet).slice(0, 6);
+  if (!nodes.length) nodes.push("n1", "n2", "n3");
+
+  const rows = Math.max(faults.length + trace.length, 4);
+  const w = 780, laneGap = 110, padL = 90, topY = 48, rowH = 34;
+  const svgW = Math.max(w, padL + nodes.length * laneGap + 40);
+  const h = topY + rows * rowH + 40;
+  const nodeX = (n) => padL + Math.max(0, nodes.indexOf(n)) * laneGap + 40;
+
+  let svg = '<svg viewBox="0 0 ' + svgW + ' ' + h + '" class="chart-svg">';
+  svg += '<rect x="0" y="0" width="' + svgW + '" height="' + h + '" rx="12" class="chart-bg"/>';
+  nodes.forEach((n, i) => {
+    const x = padL + i * laneGap + 40;
+    svg += '<line x1="' + x + '" y1="' + topY + '" x2="' + x + '" y2="' + (h - 24) + '" stroke="#94a3b8" stroke-dasharray="4 4"/>';
+    svg += '<rect x="' + (x - 32) + '" y="14" width="64" height="24" rx="6" fill="#0f172a"/>';
+    svg += '<text x="' + x + '" y="30" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="700">' + esc(n) + '</text>';
+  });
+
+  let row = 0;
+  trace.slice(0, 14).forEach(ev => {
+    const y = topY + 18 + row * rowH;
+    svg += '<text x="12" y="' + (y + 4) + '" class="axis-lbl">#' + (row + 1) + '</text>';
+    const s = String(ev.src || "").split(",")[0];
+    const d = String(ev.dst || "").split(",")[0];
+    if (ev.kind === "crash") {
+      const x = nodeX(s);
+      svg += '<rect x="' + (x - 36) + '" y="' + (y - 10) + '" width="72" height="20" rx="4" fill="#dc2626"/>';
+      svg += '<text x="' + x + '" y="' + (y + 4) + '" text-anchor="middle" fill="#fff" font-size="10.5" font-weight="700">CRASH</text>';
+    } else if (ev.kind === "restart") {
+      const x = nodeX(s);
+      svg += '<rect x="' + (x - 36) + '" y="' + (y - 10) + '" width="72" height="20" rx="4" fill="#059669"/>';
+      svg += '<text x="' + x + '" y="' + (y + 4) + '" text-anchor="middle" fill="#fff" font-size="10.5" font-weight="700">RESTART</text>';
+    } else if (ev.kind === "partition") {
+      svg += '<rect x="' + padL + '" y="' + (y - 9) + '" width="' + (svgW - padL - 20) + '" height="18" rx="4" fill="#f59e0b" fill-opacity="0.28"/>';
+      svg += '<text x="' + (padL + 10) + '" y="' + (y + 4) + '" class="pt-lbl">PARTITION ' + esc(ev.src) + ' || ' + esc(ev.dst) + '</text>';
+    } else if (ev.kind === "heal") {
+      svg += '<rect x="' + padL + '" y="' + (y - 9) + '" width="' + (svgW - padL - 20) + '" height="18" rx="4" fill="#10b981" fill-opacity="0.22"/>';
+      svg += '<text x="' + (padL + 10) + '" y="' + (y + 4) + '" class="pt-lbl">HEAL</text>';
+    } else if (ev.kind === "clock_skew") {
+      const x = nodeX(s);
+      svg += '<rect x="' + (x - 42) + '" y="' + (y - 10) + '" width="84" height="20" rx="4" fill="#7c3aed"/>';
+      svg += '<text x="' + x + '" y="' + (y + 4) + '" text-anchor="middle" fill="#fff" font-size="10">' + esc(ev.detail) + '</text>';
+    } else if (s && d && nodes.includes(s) && nodes.includes(d)) {
+      const x1 = nodeX(s), x2 = nodeX(d);
+      const col = ev.kind === "drop" ? "#dc2626" : "#2563eb";
+      svg += '<line x1="' + x1 + '" y1="' + y + '" x2="' + x2 + '" y2="' + y + '" stroke="' + col + '" stroke-width="2"/>';
+      svg += '<circle cx="' + x2 + '" cy="' + y + '" r="4" fill="' + col + '"/>';
+      svg += '<text x="' + ((x1 + x2) / 2) + '" y="' + (y - 6) + '" text-anchor="middle" class="axis-lbl">' + esc(ev.detail) + '</text>';
+    } else {
+      svg += '<text x="' + (padL + 8) + '" y="' + (y + 4) + '" class="axis-lbl">' + esc(ev.kind) + ' ' + esc(ev.detail) + '</text>';
+    }
+    row += 1;
+  });
+  const vy = topY + 18 + row * rowH;
+  svg += '<rect x="' + padL + '" y="' + (vy - 10) + '" width="' + (svgW - padL - 20) + '" height="22" rx="5" fill="#e11d48"/>';
+  svg += '<text x="' + (padL + 12) + '" y="' + (vy + 5) + '" fill="#fff" font-size="11.5" font-weight="700">INVARIANT VIOLATION: ' + esc(String(tl.dst_reason || "").slice(0, 95)) + '</text>';
+  svg += '</svg>';
+  canvas.innerHTML = svg;
+}
+
+document.getElementById("langToggle").onclick = () => applyLang(curLang === "zh" ? "en" : "zh");
+renderPills();
+renderTimeline(0);
+</script>
+</body>
+</html>

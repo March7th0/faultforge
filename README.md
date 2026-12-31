@@ -46,7 +46,8 @@ FaultForge 在**完全不需要 Docker** 的情况下，用单线程确定性网
 - `happy-test-feedback`：`107/108 (99.1%)`, `ill=1`, `3,153` avg tok
 - `dst-shrunk-cex-feedback`：`108/108 (100.0%)`, `ill=0`, `3,093` avg tok
 
-> 离线双语交互式报告（含 **交互式 SVG 分布式故障时间线浏览器**、柱状图与 Fisher 检验表）：[`benchmark/results/report.html`](benchmark/results/report.html)
+> **🌐 在线交互报告（GitHub Pages）**：[https://march7th0.github.io/faultforge/](https://march7th0.github.io/faultforge/)（含 **交互式 SVG 分布式故障时间线浏览器**、柱状图与 Fisher 检验表）
+> 离线本地副本：[`benchmark/results/report.html`](benchmark/results/report.html)（克隆后双击打开；GitHub 网页直接点击仅显示源码） · 机器核验原始数据：[`benchmark/results/results.json`](benchmark/results/results.json)
 
 ---
 
