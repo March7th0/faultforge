@@ -12,7 +12,7 @@
 
 FaultForge 在**完全不需要 Docker** 的情况下，用单线程确定性网络模拟器注入分区、崩溃重启、重复包、乱序与时钟偏移，用 **Wing-Gong 精确线性一致性检查器** 和协议安全不变量抓出故障，再通过 **Zeller `ddmin`** 把失败故障序列缩减成最小可复现时间线喂回模型，量化对比三种反馈模式（`one-shot`、`happy-test-feedback`、`dst-shrunk-cex-feedback`）。
 
-### 核心实测结果（594/594 次零回退试验，累计 `4,263,260` tokens，0 错误）
+### 核心实测结果（594/594 次零回退试验，累计 `4,263,260` tokens，0 次基础设施/回退错误）
 
 #### 全量合并（Track 1 + Track 2，Fisher 精确双侧检验显著）
 
@@ -61,9 +61,11 @@ FaultForge 在**完全不需要 Docker** 的情况下，用单线程确定性网
 
 ## 诚实的方法论边界
 
-1. **零静默回退**：`runner.py` 与 `verify_results.py` 强制校验 `modelReplacement` 为空且 `turn_actual_models == turn_models`。
-2. **Track 1 单轨样本量**：Track 1 上 `dst-shrunk-cex-feedback`（89/90）vs `one-shot`（84/90）在幻觉归零上的双侧 Fisher `p = 0.0590`（边缘趋势），合并 Track 1 + Track 2（`n=594`）后达显著 `p = 0.0301`（幻觉）与 `p = 0.0370`（通过率）。
-3. **Token 口径**：`total_tokens = input_tokens (558,968) + output_tokens (3,395,592) + cache_read_tokens (308,700)`。
+1. **零静默回退与严格校验**：`runner.py` 与 `verify_results.py` 强制校验 `modelReplacement` 为空、每轮 `turn_actual_models` 非空且严格等于 `turn_models`、Token 算术逐条精确相等、网格单元唯一无重复，并全量比对 `compute_summary(trials) == stored`。
+2. **Track 1 单轨样本量与聚类/多重检验**：Track 1 上 `dst-shrunk-cex-feedback`（89/90）vs `one-shot`（84/90）在幻觉归零上的双侧 Fisher `p = 0.0590`（通过率 `p = 0.1177`）；合并 Track 1 + Track 2（`n=594`）后未校正 Fisher `p = 0.0301`（幻觉）与 `p = 0.0370`（通过率），Bonferroni（×2）后分别为 `0.0601` / `0.0739`。此外，`22×3×3×3` 重复试验按任务聚类，不应视为完全独立的真实世界故障分布；任务均按“初始 `buggy` 可通过 `happy_path`”构造。
+3. **有限 30 种子与反例反馈**：本轮 30 个确定性 DST 种子同时用于 `ddmin` 缩减反馈与最终评分（后续版本应拆分 held-out 种子集）；有限种子通过与“0 次幻觉”（合并 Wilson 95% 上界 `1.9%`）均不构成形式化正确性证明。
+4. **Wing-Gong 预算边界**：`linearizability.py` 在 `states > max_states` 时会返回 `linearizable=False` 并附带 `"state budget exhausted"` 原因（代表未决而非已证违例）；已补强区间合法性与同客户端同 tick 程序序检查。
+5. **Token 口径**：`total_tokens = input_tokens (558,968) + output_tokens (3,395,592) + cache_read_tokens (308,700)`，未按模型单价/缓存折扣折算美元。
 
 ---
 

@@ -106,11 +106,22 @@ def check_linearizable(
         return LinearizabilityResult(True, "empty history")
 
     events = list(history)
-    # Precompute for each event i the bitmask of events that MUST precede i (end_tick < i.start_tick).
+    for ev in events:
+        if ev.start_tick < 0 or ev.end_tick < ev.start_tick:
+            raise ValueError(f"invalid history interval: {ev.describe()}")
+    # Precompute for each event i the bitmask of events that MUST precede i:
+    # (1) real-time precedence: end_tick < i.start_tick
+    # (2) per-client program order at equal ticks: same client, j < i, end_tick <= i.start_tick
     must_precede = [0] * n
     for i in range(n):
         for j in range(n):
-            if i != j and events[j].end_tick < events[i].start_tick:
+            if i == j:
+                continue
+            if events[j].end_tick < events[i].start_tick or (
+                events[j].client == events[i].client
+                and j < i
+                and events[j].end_tick <= events[i].start_tick
+            ):
                 must_precede[i] |= 1 << j
 
     full_mask = (1 << n) - 1

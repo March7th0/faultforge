@@ -115,7 +115,11 @@ _B_RAFT_GOLDEN = """class MiniRaftNode:
         if term > self.current_term:
             self.current_term = term
             self.voted_for = None
-        if prev_log_index >= len(self.log) or self.log[prev_log_index][0] != prev_log_term:
+        if (
+            prev_log_index < 0
+            or prev_log_index >= len(self.log)
+            or self.log[prev_log_index][0] != prev_log_term
+        ):
             return False
         pos = prev_log_index + 1
         for i, entry in enumerate(entries):
