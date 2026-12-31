@@ -14,13 +14,13 @@ FaultForge 在**完全不需要 Docker** 的情况下，用单线程确定性网
 
 ### 核心实测结果（594/594 次零回退试验，累计 `4,263,260` tokens，0 次基础设施/回退错误）
 
-#### 全量合并（Track 1 + Track 2，Fisher 精确双侧检验显著）
+#### 全量合并（Track 1 + Track 2，未校正 Fisher 精确双侧检验；Bonferroni 校正后见下方边界说明）
 
 | 反馈模式 | DST 通过率 | 快乐路径幻觉率 | 统计显著性（vs `one-shot`） |
 | --- | ---: | ---: | --- |
 | `one-shot` (无反馈) | 190 / 198 (96.0%) | 6 / 198 (3.0%) | 基线 |
 | `happy-test-feedback` (常规单测) | 193 / 198 (97.5%) | 5 / 198 (2.5%) | ns |
-| **`dst-shrunk-cex-feedback` (`ddmin` 缩减反例)** | **197 / 198 (99.5%)** | **0 / 198 (0.0%)** | **通过率 `p = 0.03695` · 幻觉归零 `p = 0.03007`** |
+| **`dst-shrunk-cex-feedback` (`ddmin` 缩减反例)** | **197 / 198 (99.5%)** | **0 / 198 (0.0%)** | 未校正 `p = 0.03695` / `p = 0.03007`（Bonf×2 后 `0.0739` / `0.0601`） |
 
 #### Track 1 · `blind_incident`（主实验：10 个零剧透、零 `# BUG:` 注释的多方法故障任务，`n=270`）
 
@@ -38,7 +38,7 @@ FaultForge 在**完全不需要 Docker** 的情况下，用单线程确定性网
 | `minimax-m4-high` (`--effort high`) | 29/30 (96.7%, ill=1, `7,085` tok) | 30/30 (100.0%, ill=0, `6,918` tok) | 30/30 (100.0%, ill=0, `7,840` tok) |
 | `minimax-m3.1-flash` (`thinking`) | 28/30 (93.3%, ill=2, `18,889` tok) | 27/30 (90.0%, ill=3, `29,663` tok) | 29/30 (96.7%, ill=0, `23,209` tok) |
 
-> 在 `dst-shrunk-cex-feedback` 下，`MiniMax-M4 --effort low` 拿下 **30/30 (100%)、0 幻觉**，Token 消耗比 `M4-high` 省 **36.1%**，比 `M3.1-Flash` 省 **78.4%（4.63× 更便宜）**——与兄弟项目 `March7th0/mutkill` 的帕累托结论高度一致！
+> 在 `dst-shrunk-cex-feedback` 下，`MiniMax-M4 --effort low` 拿下 **30/30 (100%)、0 幻觉**，Token 消耗比 `M4-high` 省 **36.1%**，比 `M3.1-Flash` 省 **78.4%（4.63× 更便宜）**（注：单组 `n=30` 下与 `M4-high` / `M3.1-Flash` 通过率无统计显著差异；唯一一次失败是 `blind_causal_broadcast` 上的 `SyntaxError`，非分布式协议漏洞）。
 
 #### Track 2 · `textbook_control`（对照组：12 个显式契约经典 Bug，`n=324`，已近饱和）
 
@@ -61,9 +61,12 @@ FaultForge 在**完全不需要 Docker** 的情况下，用单线程确定性网
 
 ## 诚实的方法论边界
 
-1. **零静默回退与严格校验**：`runner.py` 与 `verify_results.py` 强制校验 `modelReplacement` 为空、每轮 `turn_actual_models` 非空且严格等于 `turn_models`、Token 算术逐条精确相等、网格单元唯一无重复，并全量比对 `compute_summary(trials) == stored`。
-2. **Track 1 单轨样本量与聚类/多重检验**：Track 1 上 `dst-shrunk-cex-feedback`（89/90）vs `one-shot`（84/90）在幻觉归零上的双侧 Fisher `p = 0.0590`（通过率 `p = 0.1177`）；合并 Track 1 + Track 2（`n=594`）后未校正 Fisher `p = 0.0301`（幻觉）与 `p = 0.0370`（通过率），Bonferroni（×2）后分别为 `0.0601` / `0.0739`。此外，`22×3×3×3` 重复试验按任务聚类，不应视为完全独立的真实世界故障分布；任务均按“初始 `buggy` 可通过 `happy_path`”构造。
-3. **有限 30 种子与反例反馈**：本轮 30 个确定性 DST 种子同时用于 `ddmin` 缩减反馈与最终评分（后续版本应拆分 held-out 种子集）；有限种子通过与“0 次幻觉”（合并 Wilson 95% 上界 `1.9%`）均不构成形式化正确性证明。
+1. **零静默回退与严格校验**：`runner.py` 在运行时强制校验 `modelReplacement` 为空且 `actual_model == requested_model`（本轮已补强 `actual_model=None` 拒绝）；`verify_results.py` 硬性校验 `error_count == 0`、`completed_trials == expected_trials == len(trials)`、每轮 `turn_actual_models` 非空且严格等于 `turn_models`、`happy_path_illusion == (happy_ok and not dst_passed)`、Token 算术逐条精确相等、网格单元唯一无重复，并全量比对 `compute_summary(trials) == stored`（注：published `results.json` 未内嵌 `modelReplacement` 原文字段）。
+2. **Track 1 单轨样本量、聚类与多重检验**：Track 1 上 `dst-shrunk-cex-feedback`（89/90）vs `one-shot`（84/90）在幻觉归零上的双侧 Fisher `p = 0.0590`（通过率 `p = 0.1177`）；合并 Track 1 + Track 2（`n=594`）后未校正 Fisher `p = 0.0301`（幻觉）与 `p = 0.0370`（通过率），但 Bonferroni（×2）后为 `0.0601` / `0.0739`（且 `results.json` 共计算 72 组两两检验，仅 2 组未校正 `<0.05`）。此外，`22×3×3×3` 重复试验按任务聚类，且任务按“初始 `buggy` 可通过 `happy_path`”构造。
+3. **本轮实测的 3 项重要实验细节（如实披露）**：
+   - **种子数**：本轮 `benchmark.py` 实际运行了 **20** 个确定性 DST 种子（`range(1, 21)`；仅单测与 CLI 默认 30 个），且同一组种子同时用于 `ddmin` 反馈与最终评分；有限种子通过与“0 次幻觉”（合并 Wilson 95% 上界 `1.9%`）均不构成形式化正确性证明。
+   - **故障调度相关性与 `ddmin`**：Track 1 若干 `_b_*_dst` 场景以确定性协议调用触发安全不变量，而非完全随机消息投递，加之 `shrinker.py` 跳过空集，导致部分缩减时间线退化为 1 元素故障列表。
+   - **`happy-test-feedback` 停机条件**：本轮 `594` 次试验中，`happy-test-feedback` 在 `dst_passed` 未过时也获得了最多 2–3 轮重试（8 条 trial 超过 1 轮，属于对 `dst-shrunk-cex-feedback` **偏保守**的强基线）；源码现已改为 `happy_ok` 即停机以供后续独立复现。
 4. **Wing-Gong 预算边界**：`linearizability.py` 在 `states > max_states` 时会返回 `linearizable=False` 并附带 `"state budget exhausted"` 原因（代表未决而非已证违例）；已补强区间合法性与同客户端同 tick 程序序检查。
 5. **Token 口径**：`total_tokens = input_tokens (558,968) + output_tokens (3,395,592) + cache_read_tokens (308,700)`，未按模型单价/缓存折扣折算美元。
 

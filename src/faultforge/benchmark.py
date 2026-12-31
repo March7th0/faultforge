@@ -199,7 +199,9 @@ def _run_one_trial(
             }
         )
 
-        if ver.dst_passed and ver.happy_ok:
+        if arm == "happy-test-feedback" and ver.happy_ok:
+            break
+        if arm == "dst-shrunk-cex-feedback" and ver.dst_passed and ver.happy_ok:
             break
 
     assert last_ver is not None
