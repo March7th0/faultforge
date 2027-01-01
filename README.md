@@ -4,9 +4,20 @@
 >
 > Zero-Docker deterministic distributed-systems simulation testing (DST), exact Wing-Gong/Porcupine linearizability checking, delta-debugging (`ddmin`) counterexample shrinking, and interactive SVG fault timeline benchmark.
 
+- **🌐 在线交互报告（GitHub Pages）**：[https://march7th0.github.io/faultforge/](https://march7th0.github.io/faultforge/)（离线零 CDN，含交互式故障时间线 SVG）
+
 ---
 
-## 30 秒看懂结论 (TL;DR)
+## 30 秒看懂：它是什么、不是什么、有什么用
+
+- **它是什么**：
+  分布式系统（比如多台机器同步数据、选主、转账）最怕的 Bug，平时正常跑单元测试 **100% 全绿**，但一旦遇上断网、机器突然重启、消息乱序或时钟快慢不一，数据就乱套。**FaultForge** 不用装 Docker，直接在一台电脑里用纯 Python 模拟断网/重启/乱序，一旦出错就自动把故障序列砍到最短（`ddmin`），实测 **594 局**。
+- **它不是什么**：
+  它**不是**真实的分布式数据库（如 etcd / Raft 生产实现），也不是混沌工程平台。
+- **它有什么用**：
+  让普通开发者不用搭集群也能体验确定性故障注入，并验证了把“最短故障时间线”喂回 AI 后，快乐路径幻觉率从 `3.0% / 2.5%` 压到了 **`0.0% (0/198)`**。
+
+## 详情与核心实测结果 (TL;DR)
 
 分布式系统最致命的 Bug（如 Raft 日志冲突截断丢失、MVCC 读到已中止版本、ABD 原子寄存器读取反转、OR-Set 并发增删不收敛、2PC 崩溃丢 WAL、时钟偏移租约脑裂）在常规单元测试里几乎 100% 全绿通过——这就是 **「快乐路径幻觉（Happy-Path Illusion）」**。
 
